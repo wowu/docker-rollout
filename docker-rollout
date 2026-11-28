@@ -82,9 +82,19 @@ scale() {
   $COMPOSE_COMMAND $COMPOSE_FILES $ENV_FILES up --detach --scale "$1=$2" --no-recreate "$1"
 }
 
-main() {
+# List IDs of all service containers, including stopped ones, but not one-off containers from "compose run"
+all_container_ids() {
   # shellcheck disable=SC2086 # COMPOSE_FILES and ENV_FILES must be unquoted to allow multiple files
-  ALL_CONTAINER_IDS=$($COMPOSE_COMMAND $COMPOSE_FILES $ENV_FILES ps -a --quiet "$SERVICE")
+  CONTAINER_IDS=$($COMPOSE_COMMAND $COMPOSE_FILES $ENV_FILES ps -a --quiet "$1")
+
+  if [ -n "$CONTAINER_IDS" ]; then
+    # shellcheck disable=SC2086 # DOCKER_ARGS and CONTAINER_IDS must be unquoted to allow multiple arguments
+    docker $DOCKER_ARGS inspect --format '{{.Id}} {{index .Config.Labels "com.docker.compose.oneoff"}}' $CONTAINER_IDS | grep ' False$' | cut -d\  -f 1
+  fi
+}
+
+main() {
+  ALL_CONTAINER_IDS=$(all_container_ids "$SERVICE")
   # shellcheck disable=SC2086 # COMPOSE_FILES and ENV_FILES must be unquoted to allow multiple files
   RUNNING_CONTAINER_IDS=$($COMPOSE_COMMAND $COMPOSE_FILES $ENV_FILES ps --quiet "$SERVICE")
 
@@ -123,8 +133,7 @@ main() {
   scale "$SERVICE" $SCALE_TIMES_TWO
 
   # Create a variable that contains the IDs of the new containers, but not the old ones
-  # shellcheck disable=SC2086 # COMPOSE_FILES and ENV_FILES must be unquoted to allow multiple files
-  NEW_CONTAINER_IDS=$($COMPOSE_COMMAND $COMPOSE_FILES $ENV_FILES ps -a --quiet "$SERVICE" | grep -Ev "$OLD_CONTAINER_IDS_STRING" | tr '\n' ' ')
+  NEW_CONTAINER_IDS=$(all_container_ids "$SERVICE" | grep -Ev "$OLD_CONTAINER_IDS_STRING" | tr '\n' ' ')
 
   # Check if first container has healthcheck
   # shellcheck disable=SC2086 # DOCKER_ARGS must be unquoted to allow multiple arguments

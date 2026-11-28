@@ -130,6 +130,27 @@ assert_none_running() {
   [ "$all_count" -eq 1 ] || fail "expected 1 container in total, got $all_count"
 }
 
+@test "ignores and keeps one-off containers left behind by compose run" {
+  docker compose -f "$BASE" up --detach --scale web=1 web
+  local old_id
+  old_id="$(container_ids)"
+
+  # A `run` without --rm leaves an exited one-off container of the service.
+  docker compose -f "$BASE" run web true
+  local oneoff_id
+  oneoff_id="$(docker ps -a -q --no-trunc \
+    --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --filter "label=com.docker.compose.oneoff=True")"
+  [ -n "$oneoff_id" ] || fail "fixture setup expected a one-off container"
+
+  run "$ROLLOUT" rollout -f "$BASE" -w 1 web
+  [ "$status" -eq 0 ] || fail "rollout failed ($status): $output"
+
+  [ "$(running_count)" -eq 1 ] || fail "expected 1 running container, got $(running_count)"
+  assert_none_running "$old_id"
+  docker inspect "$oneoff_id" >/dev/null || fail "one-off container was removed"
+}
+
 # https://github.com/wowu/docker-rollout/issues/20
 @test "replaces an exited old container instead of restarting it" {
   docker compose -f "$BASE" up --detach --scale web=1 web
