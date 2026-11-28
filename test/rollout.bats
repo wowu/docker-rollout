@@ -13,6 +13,7 @@ setup() {
   HEALTHY="$BATS_TEST_DIRNAME/fixtures/compose.healthcheck.yml"
   UNHEALTHY="$BATS_TEST_DIRNAME/fixtures/compose.unhealthy.yml"
   CRASH="$BATS_TEST_DIRNAME/fixtures/compose.crash.yml"
+  RESTART="$BATS_TEST_DIRNAME/fixtures/compose.restart.yml"
 
   # Isolate each test in its own Compose project. The script inherits this
   # env var, so its `docker compose` calls target the same project.
@@ -107,6 +108,23 @@ assert_none_running() {
   echo "$(container_ids)" | grep -q "$old_id" || fail "old container was removed during rollback"
 
   # The exited new container must be cleaned up too, not left behind.
+  local all_count
+  all_count="$(docker compose -f "$BASE" ps -a -q web | wc -l | tr -d ' ')"
+  [ "$all_count" -eq 1 ] || fail "expected 1 container in total, got $all_count"
+}
+
+@test "rolls back and keeps the old container when the new one crash-loops under a restart policy" {
+  docker compose -f "$BASE" -f "$RESTART" up --detach --scale web=1 web
+  local old_id
+  old_id="$(container_ids)"
+
+  # Docker reports a restarting container as running, so this needs more
+  # than the State.Running check to be caught.
+  run "$ROLLOUT" rollout -f "$BASE" -f "$CRASH" -f "$RESTART" -w 2 web
+  [ "$status" -ne 0 ] || fail "expected rollout to fail, but it succeeded: $output"
+
+  echo "$(container_ids)" | grep -q "$old_id" || fail "old container was removed during rollback"
+
   local all_count
   all_count="$(docker compose -f "$BASE" ps -a -q web | wc -l | tr -d ' ')"
   [ "$all_count" -eq 1 ] || fail "expected 1 container in total, got $all_count"

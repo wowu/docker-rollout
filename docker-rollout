@@ -183,10 +183,12 @@ main() {
     sleep "$NO_HEALTHCHECK_TIMEOUT"
   fi
 
-  # Roll back if some new containers are not running, e.g. they exited after start
+  # Roll back if some new containers are not running, e.g. they exited after start.
+  # State.Running stays true while a container with a restart policy crash-loops,
+  # so check the status and that the container has not been restarted instead.
   # shellcheck disable=SC2086 # DOCKER_ARGS and NEW_CONTAINER_IDS must be unquoted to allow multiple arguments
   if [ "$(echo "$NEW_CONTAINER_IDS" | wc -w | tr -d ' ')" != "$SCALE" ] ||
-    docker $DOCKER_ARGS inspect --format '{{.State.Running}}' $NEW_CONTAINER_IDS | grep -q false; then
+    docker $DOCKER_ARGS inspect --format '{{.State.Status}} {{.RestartCount}}' $NEW_CONTAINER_IDS | grep -qv '^running 0$'; then
     echo "==> New containers are not running. Rolling back." >&2
 
     if [ -n "$NEW_CONTAINER_IDS" ]; then

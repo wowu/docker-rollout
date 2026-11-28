@@ -1,0 +1,4 @@
+# Override that restarts the container whenever it exits
+services:
+  web:
+    restart: always
