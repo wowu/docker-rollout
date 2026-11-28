@@ -12,6 +12,8 @@ setup() {
   BASE="$BATS_TEST_DIRNAME/fixtures/compose.yml"
   HEALTHY="$BATS_TEST_DIRNAME/fixtures/compose.healthcheck.yml"
   UNHEALTHY="$BATS_TEST_DIRNAME/fixtures/compose.unhealthy.yml"
+  CRASH="$BATS_TEST_DIRNAME/fixtures/compose.crash.yml"
+  RESTART="$BATS_TEST_DIRNAME/fixtures/compose.restart.yml"
 
   # Isolate each test in its own Compose project. The script inherits this
   # env var, so its `docker compose` calls target the same project.
@@ -91,6 +93,62 @@ assert_none_running() {
   # The old container must survive and be the only one left.
   [ "$(running_count)" -eq 1 ] || fail "expected 1 running container, got $(running_count)"
   echo "$(container_ids)" | grep -q "$old_id" || fail "old container was removed during rollback"
+}
+
+@test "rolls back and keeps the old container when the new one exits right after start" {
+  docker compose -f "$BASE" up --detach --scale web=1 web
+  local old_id
+  old_id="$(container_ids)"
+
+  # No healthcheck, so nothing but the running-state check stops the swap.
+  run "$ROLLOUT" rollout -f "$BASE" -f "$CRASH" -w 2 web
+  [ "$status" -ne 0 ] || fail "expected rollout to fail, but it succeeded: $output"
+
+  [ "$(running_count)" -eq 1 ] || fail "expected 1 running container, got $(running_count)"
+  echo "$(container_ids)" | grep -q "$old_id" || fail "old container was removed during rollback"
+
+  # The exited new container must be cleaned up too, not left behind.
+  local all_count
+  all_count="$(docker compose -f "$BASE" ps -a -q web | wc -l | tr -d ' ')"
+  [ "$all_count" -eq 1 ] || fail "expected 1 container in total, got $all_count"
+}
+
+@test "rolls back and keeps the old container when the new one crash-loops under a restart policy" {
+  docker compose -f "$BASE" -f "$RESTART" up --detach --scale web=1 web
+  local old_id
+  old_id="$(container_ids)"
+
+  # Docker reports a restarting container as running, so this needs more
+  # than the State.Running check to be caught.
+  run "$ROLLOUT" rollout -f "$BASE" -f "$CRASH" -f "$RESTART" -w 2 web
+  [ "$status" -ne 0 ] || fail "expected rollout to fail, but it succeeded: $output"
+
+  echo "$(container_ids)" | grep -q "$old_id" || fail "old container was removed during rollback"
+
+  local all_count
+  all_count="$(docker compose -f "$BASE" ps -a -q web | wc -l | tr -d ' ')"
+  [ "$all_count" -eq 1 ] || fail "expected 1 container in total, got $all_count"
+}
+
+@test "ignores and keeps one-off containers left behind by compose run" {
+  docker compose -f "$BASE" up --detach --scale web=1 web
+  local old_id
+  old_id="$(container_ids)"
+
+  # A `run` without --rm leaves an exited one-off container of the service.
+  docker compose -f "$BASE" run web true
+  local oneoff_id
+  oneoff_id="$(docker ps -a -q --no-trunc \
+    --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --filter "label=com.docker.compose.oneoff=True")"
+  [ -n "$oneoff_id" ] || fail "fixture setup expected a one-off container"
+
+  run "$ROLLOUT" rollout -f "$BASE" -w 1 web
+  [ "$status" -eq 0 ] || fail "rollout failed ($status): $output"
+
+  [ "$(running_count)" -eq 1 ] || fail "expected 1 running container, got $(running_count)"
+  assert_none_running "$old_id"
+  docker inspect "$oneoff_id" >/dev/null || fail "one-off container was removed"
 }
 
 # https://github.com/wowu/docker-rollout/issues/20

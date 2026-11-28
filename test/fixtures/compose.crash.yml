@@ -1,0 +1,4 @@
+# Override whose container exits right after it starts
+services:
+  web:
+    command: sh -c "exit 1"
