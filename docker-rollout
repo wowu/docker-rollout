@@ -124,7 +124,7 @@ main() {
 
   # Create a variable that contains the IDs of the new containers, but not the old ones
   # shellcheck disable=SC2086 # COMPOSE_FILES and ENV_FILES must be unquoted to allow multiple files
-  NEW_CONTAINER_IDS=$($COMPOSE_COMMAND $COMPOSE_FILES $ENV_FILES ps --quiet "$SERVICE" | grep -Ev "$OLD_CONTAINER_IDS_STRING" | tr '\n' ' ')
+  NEW_CONTAINER_IDS=$($COMPOSE_COMMAND $COMPOSE_FILES $ENV_FILES ps -a --quiet "$SERVICE" | grep -Ev "$OLD_CONTAINER_IDS_STRING" | tr '\n' ' ')
 
   # Check if first container has healthcheck
   # shellcheck disable=SC2086 # DOCKER_ARGS must be unquoted to allow multiple arguments
@@ -181,6 +181,22 @@ main() {
   else
     echo "==> Waiting for new containers to be ready ($NO_HEALTHCHECK_TIMEOUT seconds)"
     sleep "$NO_HEALTHCHECK_TIMEOUT"
+  fi
+
+  # Roll back if some new containers are not running, e.g. they exited after start
+  # shellcheck disable=SC2086 # DOCKER_ARGS and NEW_CONTAINER_IDS must be unquoted to allow multiple arguments
+  if [ "$(echo "$NEW_CONTAINER_IDS" | wc -w | tr -d ' ')" != "$SCALE" ] ||
+    docker $DOCKER_ARGS inspect --format '{{.State.Running}}' $NEW_CONTAINER_IDS | grep -q false; then
+    echo "==> New containers are not running. Rolling back." >&2
+
+    if [ -n "$NEW_CONTAINER_IDS" ]; then
+      # shellcheck disable=SC2086 # DOCKER_ARGS and NEW_CONTAINER_IDS must be unquoted to allow multiple arguments
+      docker $DOCKER_ARGS stop $NEW_CONTAINER_IDS
+      # shellcheck disable=SC2086 # DOCKER_ARGS and NEW_CONTAINER_IDS must be unquoted to allow multiple arguments
+      docker $DOCKER_ARGS rm $NEW_CONTAINER_IDS
+    fi
+
+    exit 1
   fi
 
   # Check if pre-stop hook is defined in first old container label

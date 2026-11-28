@@ -12,6 +12,7 @@ setup() {
   BASE="$BATS_TEST_DIRNAME/fixtures/compose.yml"
   HEALTHY="$BATS_TEST_DIRNAME/fixtures/compose.healthcheck.yml"
   UNHEALTHY="$BATS_TEST_DIRNAME/fixtures/compose.unhealthy.yml"
+  CRASH="$BATS_TEST_DIRNAME/fixtures/compose.crash.yml"
 
   # Isolate each test in its own Compose project. The script inherits this
   # env var, so its `docker compose` calls target the same project.
@@ -91,6 +92,24 @@ assert_none_running() {
   # The old container must survive and be the only one left.
   [ "$(running_count)" -eq 1 ] || fail "expected 1 running container, got $(running_count)"
   echo "$(container_ids)" | grep -q "$old_id" || fail "old container was removed during rollback"
+}
+
+@test "rolls back and keeps the old container when the new one exits right after start" {
+  docker compose -f "$BASE" up --detach --scale web=1 web
+  local old_id
+  old_id="$(container_ids)"
+
+  # No healthcheck, so nothing but the running-state check stops the swap.
+  run "$ROLLOUT" rollout -f "$BASE" -f "$CRASH" -w 2 web
+  [ "$status" -ne 0 ] || fail "expected rollout to fail, but it succeeded: $output"
+
+  [ "$(running_count)" -eq 1 ] || fail "expected 1 running container, got $(running_count)"
+  echo "$(container_ids)" | grep -q "$old_id" || fail "old container was removed during rollback"
+
+  # The exited new container must be cleaned up too, not left behind.
+  local all_count
+  all_count="$(docker compose -f "$BASE" ps -a -q web | wc -l | tr -d ' ')"
+  [ "$all_count" -eq 1 ] || fail "expected 1 container in total, got $all_count"
 }
 
 # https://github.com/wowu/docker-rollout/issues/20
